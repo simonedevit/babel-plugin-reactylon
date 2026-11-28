@@ -312,3 +312,25 @@ test('should add physics side effect for physicsOptions passed as an object prop
     expect(code).toContain('import "@babylonjs/core/Physics/joinedPhysicsEngineComponent";');
     expect(code).toContain('import "@babylonjs/core/Physics/v2/physicsEngineComponent";');
 });
+
+// Babylon.js 9 defines these prototype extensions in X.core files (e.g. AddAnimationExtensions in animatable.core):
+// importing X.core only declares them, while the X wrapper registers them (RegisterAnimatable()).
+const ANIMATABLE_SIDE_EFFECT = 'import "@babylonjs/core/Animations/animatable";';
+
+test('should register Animatable side effects for scene.beginAnimation calls', () => {
+    const input = `
+        scene.beginAnimation(box, 0, 60, true);
+    `;
+    const code = execute(input)
+    expect(code).toContain(ANIMATABLE_SIDE_EFFECT);
+    expect(code).not.toContain('animatable.core');
+});
+
+test('should map prototype-based side effects found in .core files to their registering wrapper', () => {
+    const input = `
+        const ray = scene.createPickingRay(x, y, null, camera);
+    `;
+    const code = execute(input)
+    expect(code).toContain(RAY_SIDE_EFFECT);
+    expect(code).not.toContain('ray.core');
+});

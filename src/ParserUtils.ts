@@ -76,6 +76,37 @@ class ParserUtils {
     }
 
     /**
+    * It returns the module to import for the exports and side effects found in a file.
+    * Babylon.js splits some modules into side-effect-free files and a wrapper with the same name:
+    * - X.pure (after PR #18441, https://github.com/BabylonJS/Babylon.js/pull/18441) holds the implementation;
+    * - X.core holds prototype extensions inside functions (e.g. AddAnimationExtensions in Animations/animatable.core),
+    *   so importing it only declares them;
+    * - the wrapper X re-exports them (`export * from "./X.pure"` or `"./X.core"`) and calls Register*(),
+    *   so importing it makes the exports available and actually registers the side effects.
+    * Exports and side effects found in X.pure and X.core are therefore mapped to the wrapper X, if it exists and
+    * references them. Otherwise (e.g. versions without these files) the file itself is used, as before.
+    * @param filePath - file containing the exports and side effects
+    * @param importPath - import path of the file (es. "@babylonjs/core/Animations/animatable.core")
+    * @returns the import path of the module to import
+    */
+    static resolveRegisteringModule(filePath: string, importPath: string): string {
+        const match = importPath.match(/^(.*)\.(pure|core)$/);
+        if (!match) {
+            return importPath;
+        }
+        const [, wrapperImportPath, kind] = match;
+        const fileName = path.basename(filePath).replace(/\.(pure|core)\.(js|mjs|ts)$/, '');
+        const wrapperFile = filePath.replace(/\.(pure|core)\.(js|mjs|ts)$/, '.$2');
+        if (!fs.existsSync(wrapperFile)) {
+            return importPath;
+        }
+        const wrapperContent = fs.readFileSync(wrapperFile, 'utf-8');
+        // a wrapper always references its .pure file (directly) or its .core file (directly or through .pure)
+        const references = [`./${fileName}.${kind}`, `./${fileName}.pure`];
+        return references.some(reference => wrapperContent.includes(reference)) ? wrapperImportPath : importPath;
+    }
+
+    /**
     * It scans a directory and it creates a map of exports and side effects
     * @param dir - directory to scan
     * @param exportsMap - exports map to populate 
@@ -99,12 +130,7 @@ class ParserUtils {
                 const rel = path.relative(pkgRoot, fullPath).replace(/\.(js|mjs|ts)$/, '');
                 const importPath = path.posix.join(pkgName, rel.split(path.sep).join('/'));
                 const { exports, sideEffects } = this.getExportsAndSideEffects(fullPath);
-                // After PR #18441 (https://github.com/BabylonJS/Babylon.js/pull/18441), exports and
-                // side effects live in .pure files. For both, we map to the wrapper (same name without
-                // .pure): the wrapper does `export * from ".pure"` so the export is still accessible,
-                // and it calls Register*() so side effects are properly executed. Before the PR no
-                // .pure files existed, so this branch is never taken and behaviour is unchanged.
-                const resolvedPath = importPath.endsWith('.pure') ? importPath.slice(0, -5) : importPath;
+                const resolvedPath = this.resolveRegisteringModule(fullPath, importPath);
                 exports.forEach(exp => {
                     exportsMap[exp] = resolvedPath;
                 });
